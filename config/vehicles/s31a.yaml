@@ -1,0 +1,36 @@
+# S31A robotaxi 档案（样例数据 -Sample s31a 的默认档案）
+#
+# 只放随车型变化的键；其它参数在 config/system.yaml 保持不变，未写的键沿用基础配置。
+# 几何口径：自车坐标系原点为后轴中心地面投影，x 前、y 左。
+#   ego_half_len   后轴中心 -> 前保险杠
+#   rear_overhang  后轴中心 -> 后保险杠
+#   ego_half_width 车身半宽
+#
+# 尺寸：车长 4020 mm、轴距 2663 mm、前后轮距 1540 mm（实测）；
+# 车宽 1800 mm 为按轮距加外扩估算，前悬与后悬按车长减轴距等分（各 678.5 mm）。
+#   前悬 678.5 mm + 轴距 2663 mm = 3341.5 mm（ego_half_len）
+#   后悬 678.5 mm（rear_overhang），两者之和 4020 mm 与车长一致
+#   车宽 1800 mm / 2 = 900 mm（ego_half_width）
+# 轴距与轮距来源：私有车型数据中的底盘里程计记录（轮距原记 1540 mm）。
+# 转向比为记录的样本比值，尚需更多车况确认。
+meta:
+  label: S31A robotaxi
+  calibrated: false           # 车长轴距轮距实测；车宽为估算，前后悬按等分假设，转向比待核对
+
+plan:
+  ego_half_len: 3.3415
+  ego_half_width: 0.900
+  rear_overhang: 0.6785
+
+control:
+  wheelbase: 2.663
+  # 最小转弯半径 5.1 m 对应前轮转角 atan(2.663/5.1) = 27.6 度；
+  # 方向盘软件限幅 470 度、转向比 17.5 对应 470/17.5 = 26.857 度，取两者较小值作为上限。
+  steer_table:
+    - [-1.0, -26.857]
+    - [0.0, 0.0]
+    - [1.0, 26.857]
+  max_wheel_deg: 26.857
+
+vehicle:
+  wheel_track: 1.540          # 前后轮距，m；自行车模型不使用，仅作档案记录

@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>autopilot 上位机</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+<div class="split">
+
+  <!-- 宽屏侧边栏（≥900px）；窄屏由底部 tab 承担同一组导航 -->
+  <aside class="sidebar glass" aria-label="视图导航">
+    <div class="sidebar-title">AUTOPILOT <small>上位机</small></div>
+    <button class="sidebar-item" type="button" data-view="drive" aria-selected="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M4.2 16.5 10 13M19.8 16.5 14 13"/></svg>
+      驾驶
+    </button>
+    <button class="sidebar-item" type="button" data-view="diag" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-6 3 12 2-6h7"/></svg>
+      诊断
+    </button>
+    <button class="sidebar-item" type="button" data-view="data" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4M4 20h16M8 16v-4M12.5 16V8M17 16v-7"/></svg>
+      数据
+    </button>
+    <button class="sidebar-item" type="button" data-view="record" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>
+      录制
+    </button>
+    <div class="sidebar-foot">单端口统一网关：页面即在线租约，掉线 2 s 自动 ESTOP 并取消意图。</div>
+  </aside>
+
+  <div class="content">
+    <!-- 工具栏：健康状态 + 常驻急停 -->
+    <header class="toolbar glass">
+      <div class="toolbar-main">
+        <div class="brand">AUTOPILOT <small>上位机</small></div>
+        <div class="toolbar-status" role="status" aria-live="polite">
+          <span class="status-chip"><span class="dot" id="dot-hmi"></span><span class="lbl">上位机</span><b id="hmi-state">连接中</b></span>
+          <span class="status-chip" id="chip-mode" data-mode=""><span class="dot" id="dot-mode"></span><span class="lbl">车辆模式</span><b id="veh-mode">--</b></span>
+          <span class="status-chip"><span class="lbl">车速</span><b id="veh-v">--</b><span class="lbl">m/s</span></span>
+          <span class="status-chip"><span class="lbl">规划</span><b id="plan-behavior">--</b><span class="lbl">/</span><b id="plan-perm">--</b></span>
+        </div>
+      </div>
+      <div class="toolbar-actions">
+        <button class="btn btn--destructive" type="button" id="btn-estop" title="发送 ESTOP：退出接管并驻车">急停 ESTOP</button>
+      </div>
+    </header>
+
+    <main class="screen">
+
+      <!-- ================= 驾驶（含画面） ================= -->
+      <section class="view view-drive is-active" id="view-drive" aria-label="驾驶">
+        <div class="view-cols">
+          <div class="drive-visual">
+            <div class="section-title">前视画面（叠加）</div>
+            <div class="card img-card">
+              <div class="img-empty" id="empty-annotated">等待 /api/frame/annotated 图像。启动 camera 后自动刷新。</div>
+              <img id="img-annotated" alt="前视叠加画面" hidden>
+            </div>
+            <div class="section-title">鸟瞰图 BEV</div>
+            <div class="card img-card">
+              <div class="img-empty img-empty--bev" id="empty-bev">等待 /api/frame/bev 图像。视觉节点收到 BEV 栅格后自动刷新。</div>
+              <img id="img-bev" alt="鸟瞰图" hidden>
+            </div>
+          </div>
+
+          <div class="drive-controls">
+            <div class="section-title">介入模式</div>
+            <div class="card">
+              <div class="segmented segmented--mode" role="radiogroup" aria-label="介入模式">
+                <button type="button" data-mode="OFF" role="radio" aria-checked="true">OFF 空闲</button>
+                <button type="button" data-mode="MANUAL" role="radio" aria-checked="false">MANUAL 手动</button>
+                <button type="button" data-mode="AUTO" role="radio" aria-checked="false">AUTO 接管</button>
+              </div>
+              <div class="switch-row">
+                <div>
+                  <div class="lbl-main">发送总使能</div>
+                  <div class="lbl-sub" id="tx-sub">关闭时不得进入 MANUAL / AUTO</div>
+                </div>
+                <button class="switch" type="button" id="chk-tx" role="switch" aria-checked="false" aria-label="发送总使能"></button>
+              </div>
+              <p class="feedback" id="ctrl-msg" role="status" aria-live="polite"></p>
+              <div id="ext-drive"></div>
+            </div>
+            </div>
+
+            <div class="section-title">驾驶意图</div>
+            <div class="card">
+              <div class="intent-grid">
+                <button class="btn btn--small btn--wide" type="button" data-intent="roam">沿车道行驶（清除机动请求）</button>
+                <button class="btn btn--small" type="button" data-intent="LANE_CHANGE" data-dir="1">左变道</button>
+                <button class="btn btn--small" type="button" data-intent="LANE_CHANGE" data-dir="-1">右变道</button>
+                <button class="btn btn--small" type="button" id="btn-intent-cancel">取消请求</button>
+                <button class="btn btn--small" type="button" data-intent="JUNCTION" data-dir="1">左转</button>
+                <button class="btn btn--small" type="button" data-intent="JUNCTION" data-dir="0">直行</button>
+                <button class="btn btn--small" type="button" data-intent="JUNCTION" data-dir="-1">右转</button>
+              </div>
+              <div class="intent-state" id="intent-state" style="margin-top:var(--space-3)">
+                <span class="dot"></span><span id="intent-state-text">当前无机动请求</span>
+              </div>
+              <div class="kv" id="intent-kv" style="margin-top:var(--space-3)"></div>
+            </div>
+
+            <!-- 手动参数：MANUAL 才展开（渐进披露） -->
+            <div class="card manual-panel" id="manual-panel" hidden>
+              <h3>手动转角</h3>
+              <div class="stack">
+                <div>
+                  <div class="row" style="justify-content:space-between">
+                    <span class="t-secondary">目标转角（方向盘角，°）</span>
+                    <span class="mono" id="angle-readout">0.0°</span>
+                  </div>
+                  <input type="range" id="rng-angle" min="-470" max="470" step="1" value="0" aria-label="目标转角滑杆">
+                </div>
+                <div class="field-row">
+                  <input type="number" id="num-angle" step="0.5" value="0" class="field field--num" aria-label="目标转角（度）">
+                  <button class="btn btn--tinted" type="button" id="btn-apply-angle">应用转角</button>
+                </div>
+                <div class="field-row">
+                  <label class="t-secondary" for="num-spd">角速度上限（°/s）</label>
+                  <input type="number" id="num-spd" value="100" min="1" max="780" class="field field--num" >
+                </div>
+                <div class="field-row">
+                  <label class="t-secondary" for="num-torque">力矩上限（%）</label>
+                  <input type="number" id="num-torque" value="100" min="0" max="100" class="field field--num">
+                </div>
+              </div>
+            </div>
+
+            <details class="card drive-status-details" open>
+              <summary>底盘、规划与控制状态</summary>
+              <div class="section-title">底盘与仲裁状态</div>
+              <div class="kv-wrap"><div class="kv" id="vehicle-kv"></div></div>
+              <h3>规划</h3>
+              <div class="kv" id="plan-kv"></div>
+              <h3 style="margin-top:var(--space-4)">控制指令</h3>
+              <div class="kv" id="ctrl-kv"></div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 诊断 ================= -->
+      <section class="view view-diag" id="view-diag" aria-label="诊断" hidden>
+        <div class="section-title">运行栈</div>
+        <div class="card">
+          <div class="stack-row">
+            <select id="stack-select" class="field" aria-label="运行栈"></select>
+            <select id="profile-select" class="field" aria-label="车型档案"></select>
+            <button class="btn btn--tinted" type="button" id="btn-stack-start">启动运行栈</button>
+            <button class="btn" type="button" id="btn-stack-stop">停止运行栈</button>
+            <button class="btn btn--small btn--destructive" type="button" id="btn-stop-all">停止全部节点</button>
+            <button class="btn btn--plain" type="button" id="btn-refresh">刷新状态</button>
+          </div>
+          <p class="hint" id="profile-desc"></p>
+          <div id="ext-stack"></div>
+          <p class="feedback" id="job-msg" role="status" aria-live="polite"></p>
+          <p class="hint" id="stack-desc"></p>
+        </div>
+
+<div id="ext-stack"></div>
+        <div class="section-title">节点</div>
+        <div id="node-list"></div>
+
+        <div class="section-title">诊断 /autopilot/diagnostics</div>
+        <div class="list" id="diag-list"></div>
+      </section>
+
+      <!-- ================= 数据 ================= -->
+      <section class="view view-data" id="view-data" aria-label="数据" hidden>
+        <div class="data-cols">
+          <div>
+            <div class="section-title">信号数值</div>
+            <div class="card" style="padding:var(--space-2) 0">
+              <table class="signal-table" id="signal-table">
+                <thead><tr><th>信号</th><th>名称</th><th>单位</th><th style="text-align:right">当前值</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <div class="section-title">原始话题</div>
+            <div class="card">
+              <div class="stack-row">
+                <select id="topic-pick" class="field" aria-label="话题"></select>
+                <button class="btn btn--small" type="button" id="btn-topic-load">读取话题</button>
+                <label class="node-opts" style="align-items:center;gap:6px;margin:0">
+                  <input type="checkbox" id="chk-topic-auto"> 每秒自动刷新
+                </label>
+              </div>
+              <pre id="topic-json" class="code-block" style="margin-top:var(--space-3)">选择话题后点“读取话题”。</pre>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-title">信号曲线</div>
+            <div class="card">
+              <div class="plot-picks" id="plot-picks"></div>
+              <div class="row" style="margin-top:var(--space-3)">
+                <label class="t-secondary" for="plot-window">时间窗</label>
+                <select id="plot-window" class="field field--sm" style="width:120px">
+                  <option value="30">30 秒</option><option value="60" selected>60 秒</option>
+                  <option value="120">120 秒</option>
+                </select>
+                <button class="btn btn--small" type="button" id="btn-plot-clear">清空曲线</button>
+              </div>
+              <canvas id="plot" height="260" aria-label="信号曲线图"></canvas>
+              <div class="plot-legend" id="plot-legend" style="margin-top:var(--space-2)"></div>
+            </div>
+
+            <div class="section-title">节点日志</div>
+            <div class="card">
+              <div class="stack-row">
+                <select id="log-pick" class="field" aria-label="节点"></select>
+                <button class="btn btn--small" type="button" id="btn-log-load">查看日志</button>
+              </div>
+              <pre id="log-text" class="code-block code-block--short" style="margin-top:var(--space-3)">选择节点后点“查看日志”。</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 录制 ================= -->
+      <section class="view view-record" id="view-record" aria-label="录制" hidden>
+        <div id="ext-record"></div>
+        <div class="section-title">ROS 2 MCAP 录制</div>
+        <div class="card">
+          <p class="hint">录制全部 25 个通道（含前视叠加图与 BEV 图），由上位机进程 autopilot_viz 落盘。文件为 .mcap，可被 ros2 bag 与 Foxglove 读取。</p>
+          <div class="field-row" style="margin-top:var(--space-3)">
+            <label class="t-secondary" for="ros-rec-out">输出目录</label>
+            <input type="text" id="ros-rec-out" class="field field--sm" value="logs/rosbag" aria-label="MCAP 输出目录">
+            <label class="t-secondary" for="ros-rec-seconds">最长时长 s（0 不限）</label>
+            <input type="number" id="ros-rec-seconds" class="field field--num" value="0" min="0" step="1">
+            <label class="t-secondary" for="ros-rec-mb">最大体积 MB（0 不限）</label>
+            <input type="number" id="ros-rec-mb" class="field field--num" value="0" min="0" step="1">
+          </div>
+          <div class="stack-row" style="margin-top:var(--space-3)">
+            <button class="btn btn--small btn--tinted" type="button" id="btn-ros-rec-start">开始录制</button>
+            <button class="btn btn--small" type="button" id="btn-ros-rec-stop">停止录制</button>
+            <button class="btn btn--plain" type="button" id="btn-ros-rec-refresh">刷新状态</button>
+          </div>
+          <p class="feedback" id="ros-record-msg" role="status" aria-live="polite"></p>
+          <div class="kv" id="ros-record-kv"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 窄屏底部 tab（<900px） -->
+    <nav class="tabbar glass" aria-label="视图导航">
+      <button class="tab" type="button" data-view="drive" aria-selected="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M4.2 16.5 10 13M19.8 16.5 14 13"/></svg>
+        驾驶
+      </button>
+      <button class="tab" type="button" data-view="diag" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-6 3 12 2-6h7"/></svg>
+        诊断
+      </button>
+      <button class="tab" type="button" data-view="data" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4M4 20h16M8 16v-4M12.5 16V8M17 16v-7"/></svg>
+        数据
+      </button>
+      <button class="tab" type="button" data-view="record" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>
+        录制
+      </button>
+    </nav>
+  </div>
+</div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

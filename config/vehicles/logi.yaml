@@ -1,0 +1,39 @@
+# logi 车型档案（样例数据 -Sample logi 的默认档案）
+#
+# 只放随车型变化的键；其它参数在 config/system.yaml 保持不变，未写的键沿用基础配置。
+# 几何口径：自车坐标系原点为后轴中心地面投影，x 前、y 左。
+#   ego_half_len   后轴中心 -> 前保险杠
+#   rear_overhang  后轴中心 -> 后保险杠
+#   ego_half_width 车身半宽
+#
+# 尺寸：车长 11000 mm、轴距 7150 mm、车身宽 2550 mm、前轮距 2020 mm、后轮距 1820 mm。
+# 前悬 1300 mm（实测），后悬为车长减轴距减前悬：
+#   11000 - 7150 - 1300 = 2550 mm（rear_overhang）
+#   前悬 1300 mm + 轴距 7150 mm = 8450 mm（ego_half_len）
+#   车身宽 2550 mm / 2 = 1275 mm（ego_half_width）
+# 前轮转角上限 45°（实测）。转向比没有记录，因此 steer 指令到前轮转角按线性表映射，
+# 不走方向盘角换算；接实车时需补转向比并把下表改为实测曲线。
+meta:
+  label: logi 物流车
+  calibrated: false           # 车长车宽轴距轮距前悬与前轮转角上限实测；后悬由车长换算
+
+plan:
+  ego_half_len: 8.450
+  ego_half_width: 1.275
+  rear_overhang: 2.550
+
+control:
+  wheelbase: 7.150
+  # steer ±1 对应前轮 ±45°。轴距 7.15 m 下满偏转角对应后轴中心转弯半径
+  # 7.15 / tan(45°) = 7.15 m；横向控制器另有曲率与横向加速度约束，
+  # 正常巡航不会用到满偏，该项只表示执行器的物理能力。
+  steer_table:
+    - [-1.0, -45.0]
+    - [0.0, 0.0]
+    - [1.0, 45.0]
+  max_wheel_deg: 45.0
+
+vehicle:
+  # 前轮距与后轮距不同（2020 / 1820 mm），分别记录；自行车模型不使用这两项。
+  wheel_track_front: 2.020
+  wheel_track_rear: 1.820

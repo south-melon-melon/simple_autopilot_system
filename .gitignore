@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# colcon 构建产物
+build/
+install/
+log/
+
+# 运行日志与输出（面板截图、合成视频、汇总 json）
+logs/
+output/
+
+# Python/PyTorch 运行时临时目录（空目录，脚本异常退出残留）
+tmp*/
+torchinductor*/
+
+# 模型权重与推理引擎（体积大，按需本地导出；dataset yaml 保留）
+*.engine
+*.onnx
+*.pt
+*.pth
+*.trt
+*.mlpackage
+
+# 媒体中间产物
+*.mp4
+*.avi
+*.h264
+
+# 本地环境与编辑器
+.env
+.vscode/
+.idea/
+*.log
+Thumbs.db
+.DS_Store
+
+AGENTS.md

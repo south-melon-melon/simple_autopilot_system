@@ -1,0 +1,474 @@
+# 自动驾驶系统工程配置。
+# 数值未改；其余各段为本工程新增。
+
+system:
+  ego_source: vehicle        # phone：手机 IMU/INS；vehicle：车辆接口（第一期为 mock 车辆）
+  data_source: phone         # phone：手机桥接与录播；sample：三种车型样例数据（sample_node 设置）
+  plan_hz: 10
+  control_hz: 20             # 控制器参数按 0.05 s 步长标定，频率改动需同步调整速率类参数
+  vehicle_hz: 50
+  stale_s: 0.5               # 输入超过该时长未更新即判为失效
+  stale_limited_s: 0.2       # 受限判定阈值（10 Hz 两级周期），见 plan.safety
+
+ego:
+  phone:
+    # 手机机体坐标系 -> 自车坐标系（FLU：x 前、y 左、z 上，原点为后轴中心地面投影）的旋转矩阵。
+    # 占位值对应手机平放、屏幕朝上、机身顶部朝车头，此时机体 x/y/z 与车体系同向；装机姿态确定后需实测。
+    mount_R:
+      - [1.0, 0.0, 0.0]
+      - [0.0, 1.0, 0.0]
+      - [0.0, 0.0, 1.0]
+    ins_status_ok: [1, 2]    # 1 高德定位校正，2 GNSS 转 GCJ 校正；3 为无定位递推，不采用
+    imu_timeout_s: 0.2
+  motion:
+    # pose_source: feedback 表示用底盘纵向速度与横摆角速度积分位姿；reference 仅用于离线归因对照。
+    pose_source: feedback
+    normal_extrap_s: 0.08    # s，反馈采样间隙内的短时外推（'hold'），不判为受限
+    max_extrap_s: 0.25       # 位姿历史末端外推上限，超过判为无效
+    time_jump_s: 0.5         # 相邻反馈间隔超过该值视为中断，增加不确定性
+    yaw_bias_still_v: 0.05   # 静止估计零偏的纵向速度门限，m/s
+    yaw_bias_tau_s: 2.0      # 零偏估计一阶时间常数
+    standstill_s: 1.5        # 判定停车的持续时间，s
+    curvature_tol: 0.08      # 横摆角速度与转向预测曲率的残差门限（rad/s），超出标记一致性异常
+
+sample:
+  vehicle: M18               # M18 / logi / s31a
+  clip: ''                   # 空表示按车型自动选取片段；具体默认片段由样例数据模块或环境配置决定
+  fps: 5.0                   # 图像发布频率上限，按数据集帧率取整数抽帧，数据时间与墙钟保持 1 倍速
+  loop: true
+
+panel:
+  out_dir: output/panels     # 面板输出根目录，相对工程根目录
+  save_every: 1              # 每 n 帧保存一张 JPG
+  jpeg_quality: 88
+
+camera:
+  calib: config/calib/phone_camera.yaml
+  frame_id: camera_front
+
+perception:
+  device: cuda
+  eval_width: 1280
+  eval_height: 720
+  # 检测模型与类别映射。class_map 同时包含 YOLO11m 的 COCO 6 类与自训练模型的 38 类，
+  # 未列出的类别丢弃；size_prior 按原始类别名覆盖，缺失时用合并类别的默认先验。
+  # quantize: 32 为 FP32，16 为 FP16（Ultralytics 8.4 的 half 参数已弃用，统一用 quantize）。
+  detection:
+    # 当前：试验用的 YOLO11m（COCO 权重），TensorRT FP32 引擎，输入 544x960
+    # （1280x720 图像按 imgsz=960 矩形填充后的尺寸）
+    # 回退到 PyTorch：weight 改为 weights/detection/yolo11m.pt，imgsz 改为 960，quantize 改为 32
+    # 切换到自训练 YOLO26x：weight 改为 weights/engine/detection/best_384x640.engine，imgsz 改为 [384, 640]，
+    # quantize 改为 null；或 weights/detection/yolo26x_s31a_20260824/weights/best.pt、imgsz 640、quantize 32
+    # 引擎与 GPU、驱动、TensorRT 版本绑定；导出命令见 docs/技术架构.md 14.4 节
+    weight: weights/engine/detection/yolo11m_544x960.engine
+    imgsz: [544, 960]
+    conf: 0.25
+    quantize: null
+    # 原始模型类别名 -> 项目合并类别；未列出的类别丢弃
+    class_map:
+      # COCO 6 类（yolo11m）
+      car: Car
+      truck: Truck
+      bus: Bus
+      person: Pedestrian
+      bicycle: Bicycle
+      motorcycle: Motorcycle
+      # 用户模型 38 类
+      Car: Car
+      Suv: Car
+      Vehicle_else: Car
+      Policecar: Car
+      Truck: Truck
+      Huge_vehicle: Truck
+      Firetruck: Truck
+      Ambulance: Truck
+      Bus: Bus
+      Pedestrian: Pedestrian
+      Pedestrian_else: Pedestrian
+      Police: Pedestrian
+      Bicycle: Bicycle
+      Motorcycle: Motorcycle
+      Non_motor_rider: Motorcycle
+      Motor_rider: Motorcycle
+      Other_rider: Motorcycle
+      Standed_rider: Motorcycle
+      Tricycle: Motorcycle
+      Cone: Cone
+      Crash_bucket: Cone
+      Water_barrier: Barrier
+      Water_barrier_crowding: Barrier
+      Road_barrier: Barrier
+      Barrier_gate: Barrier
+      Bollards: Bollard
+      Sphere_bollards: Bollard
+      Parking_lock: Bollard
+      Chock: Bollard
+      Traffic_sign: Sign
+      Triangle_mark: Sign
+      Stopping_sign: Sign
+      Animal_small: Animal
+      Animal_big: Animal
+      Sprinkler: OtherObstacle
+      Cart: OtherObstacle
+      Vehicle_door: OtherObstacle
+      Unknown: OtherObstacle
+    # 原始类别尺寸先验 L,W,H（m），用于单目 3D 定位；未列出的原始类别使用合并类别默认先验
+    size_prior:
+      Car: [4.55, 2.10, 1.52]
+      Suv: [4.70, 1.90, 1.70]
+      Vehicle_else: [4.55, 2.10, 1.52]
+      Policecar: [4.60, 1.85, 1.55]
+      Truck: [7.70, 2.84, 3.16]
+      Huge_vehicle: [9.00, 2.90, 3.20]
+      Firetruck: [9.50, 2.50, 3.30]
+      Ambulance: [5.80, 2.10, 2.60]
+      Bus: [9.00, 2.90, 3.10]
+      Pedestrian: [0.60, 0.70, 1.60]
+      Pedestrian_else: [0.60, 0.70, 1.60]
+      Police: [0.60, 0.70, 1.70]
+      Bicycle: [1.70, 0.60, 1.40]
+      Motorcycle: [1.85, 0.70, 1.40]
+      Non_motor_rider: [1.85, 0.70, 1.40]
+      Motor_rider: [1.85, 0.70, 1.40]
+      Other_rider: [1.85, 0.70, 1.40]
+      Standed_rider: [1.85, 0.70, 1.40]
+      Tricycle: [2.20, 1.10, 1.60]
+      Cone: [0.35, 0.35, 0.70]
+      Crash_bucket: [0.60, 0.60, 0.80]
+      Water_barrier: [1.50, 0.50, 0.80]
+      Water_barrier_crowding: [3.00, 0.50, 0.80]
+      Road_barrier: [2.00, 0.50, 0.90]
+      Barrier_gate: [3.00, 0.40, 1.10]
+      Bollards: [0.20, 0.20, 0.80]
+      Sphere_bollards: [0.40, 0.40, 0.60]
+      Parking_lock: [0.40, 0.30, 0.40]
+      Chock: [0.60, 0.30, 0.15]
+      Traffic_sign: [0.60, 0.10, 0.80]
+      Triangle_mark: [0.50, 0.30, 0.50]
+      Stopping_sign: [0.60, 0.10, 0.80]
+      Animal_small: [0.50, 0.30, 0.40]
+      Animal_big: [1.20, 0.50, 0.90]
+      Sprinkler: [0.30, 0.30, 0.80]
+      Cart: [1.50, 0.80, 1.00]
+      Vehicle_door: [1.00, 0.20, 1.20]
+      Unknown: [0.80, 0.80, 1.20]
+  drivable_weight: models/p1_weights/yolopv2_modelscope/pytorch_model.pt
+  # TensorRT FP32 引擎；文件存在时优先使用，不存在时回退到 drivable_weight。
+  # 导出：python tools\export_models.py --engine --skip-detection --skip-lane
+  drivable_engine: weights/engine/drivable/yolopv2_fp32.engine
+  lane_repo: models/CLRerNet
+  lane_ckpt: models/clrernet_culane_dla34_ema.pth
+  # TensorRT FP32 引擎；文件存在时优先使用，不存在时回退到 lane_ckpt。
+  # 导出：python tools\export_models.py --engine --skip-detection --skip-drivable
+  lane_engine: weights/engine/lane/clrernet_fp32.engine
+  lane_conf: 0.43
+  lane_amp: false            # 车道线前向用 autocast FP16；实测比 FP32 慢（19.4~21.0 ms 对 17.5~17.8 ms），默认关闭
+  parallel: true             # 检测、可行驶区域、车道线三主路分线程并行，各用独立 CUDA 流；输出与顺序推理一致
+  queue: latest              # 主路有界队列：latest 最多保留一张待处理帧，取最新；single 逐帧背压不覆盖
+  # 首帧风险候选：2D 暂定框不等待 min_hits 确认，按几何与置信度门限进入风险对象（confirm_state=0）
+  risk:
+    enabled: true
+    conf_min: 0.35           # 单个暂定框进入风险候选的最低置信度
+    horizon_m: 90.0          # 纵向范围上限，m
+    corridor_half_w: 1.75    # 风险目标所在纵向通道半宽，m
+    max_age_frames: 2        # 暂定轨迹最多保留的连续未见帧数
+  # 红绿灯：灯框（subcategory 5 类）、灯头（head_subtype 17 类）、灯头颜色（head_color 4 类）三个模型；
+  # 引擎文件存在时优先使用，否则用 .pt 权重；颜色模型缺失时灯色只用 HSV 规则。
+  # 导出：python tools\export_models.py --engine --skip-detection --skip-lane --skip-drivable --fp32
+  traffic_light:
+    enabled: true
+    mode: async              # async：独立线程按 hz 处理最近帧，不阻塞主路；sync：与主路同回调（仅对照）
+    hz: 2.0                  # 异步灯分支最高处理频率，5 Hz 为需要灯许可的场景另验档位
+    box_weight: weights/traffic_light/s31a_traffic_light_subcategory_yolo26l_1088_e100_20260414/best.pt
+    head_weight: weights/traffic_light/s31a_traffic_light_head_subtype_yolo26l_1088_e100_20260415/best.pt
+    color_weight: weights/traffic_light/s31a_traffic_light_head_color_yolo26x_1088_e100_20260414/best.pt
+    box_engine: weights/engine/traffic_light/subcategory_fp32_640x1088.engine
+    head_engine: weights/engine/traffic_light/head_subtype_fp32_640x1088.engine
+    color_engine: weights/engine/traffic_light/head_color_fp32_640x1088.engine
+    imgsz: [640, 1088]      # 1280x720 图像按训练尺寸 1088 矩形填充后的输入
+    box_conf: 0.25
+    head_conf: 0.25
+    color_conf: 0.25
+    head_expand: 0.3         # 灯头中心落在灯框按该比例外扩的范围内即归属该灯框
+    vehicle_classes: [traffic_light, tunnel_indicator_light]   # 作用于机动车道的灯框类别
+    forward_types: [circle, straight]   # 判为前进方向的灯头类型
+    light_height: 5.0        # 灯框中心相对地面的高度（m），用于反投影到车体系
+    corridor_margin: 0.5     # 车道走廊左右各放宽的横向余量（m）
+    lane_width: 3.5          # 单侧车道线缺失时补另一侧用的名义车道宽（m）
+    v_min: 130               # 判色：亮度下限
+    s_min: 70                # 判色：饱和度下限
+    min_lit: 12              # 判色：亮像素数下限，低于该值记为未知
+  nms_iou: 0.55              # 合并类别上的二次 NMS 门限，去掉不同原始类别留下的重复框
+  track2d:                   # 图像系 2D 跟踪：框时间平滑、定位方法锁定、命中确认
+    iou: 0.3                 # 相邻帧关联的 IoU 门限
+    center_gate: 0.6         # IoU 不足时按中心距离兜底，门限为上一帧框尺寸的倍数
+    min_hits: 3              # 命中次数达到该值才输出；实测可滤掉 logi 80 条 2D 轨迹中的 66 条单帧目标
+    max_age: 2               # 允许连续丢失的帧数
+    ema: 0.6                 # 框坐标指数平滑系数；前后帧 IoU 低于 0.7 时不做平滑
+    hi_conf: 0.75            # 置信度不低于该值的目标命中 hi_min_hits 次即输出，不等 min_hits
+    hi_min_hits: 1
+  locate_method: hybrid      # contact / width / hybrid
+  # 接触点法的纵向距离上限（m）。实测 90 m 时 FP32 与 FP16 引擎的距离差 p95 0.91 m、超过 1 m 的目标 8 个，
+  # 35 m 时为 1.41 m 与 16 个，不设上限时最大值恶化到 49 m
+  hybrid_y_max: 90.0
+  tracker:
+    gate: 3.0                # 关联门限基数（m）
+    gate_k: 0.15             # 门限随量测距离的增量（m/m），门限 = gate + gate_k * 纵向距离
+    max_age: 8
+    process_noise: 1.5
+    meas_std: 0.8            # 量测标准差基数（m）
+    meas_k: 0.05             # 量测标准差随距离的增量（m/m），标准差 = meas_std + meas_k * 纵向距离
+    coast: 2                 # 本帧无量测的轨迹按预测位继续输出的帧数，置信度每帧减半
+    t2_gate_mult: 3.0        # 按 2D 轨迹 ID 续接时门限放宽的倍数
+  min_track_hits: 2          # 命中次数达到该值的轨迹才作为障碍输出
+
+plan:
+  mode: core                 # core：新时序环境模型与多候选轨迹规划；legacy：兼容状态机基线
+  v_set: 8.0                 # m/s，巡航设定速度
+  ego_half_len: 3.898        # m，自车坐标系原点（后轴中心地面投影）到前保险杠。
+                             # 由车型包围盒半长与轴距推算：bbox extent.x=2.3959 + 轴距 3.005/2 = 1.5025
+                             # 旧值 2.396 是几何中心口径，与后轴原点混用会使车头扫掠短 1.5 m；接实车须按车型实测替换
+  ego_half_width: 1.082      # m，车身半宽
+  rear_overhang: 0.893       # m，自车坐标系原点到后保险杠。由 bbox extent.x 2.3959 - 轴距 3.005/2 = 0.893 推出
+                             # 旧值 1.2 是几何中心口径
+  lateral_L: 0.0             # >0 时 y_plan = yref - yref(0)*exp(-x/L)；默认直接跟踪 yref
+  safety:
+    normal_age_s: 0.20       # 10 Hz 两级周期；5 Hz 由运行时按感知周期放大
+    limited_age_s: 0.40      # 超过两级周期未取得新观测进入受限
+    fail_age_s: 0.50         # 超过该值撤销正常授权
+    limited_cycles: 2        # 必要分支连续无新观测周期数达到该值进入受限
+    stop_margin_s: 0.25      # 响应时间余量之外，停车检查再保留的余量
+    takeover_on_fail: true
+    min_risk_conf: 0.35      # 暂定风险候选触发限制的最低置信度
+    risk_decel: 1.5          # m/s^2，暂定风险目标对应的限制减速度
+  lane_model:
+    assoc_lat_m: 1.2         # 共同可见段横向关联门限
+    assoc_tan: 0.35          # 共同可见段切向差门限，rad
+    overlap_min_m: 3.0       # 共同可见段最短弧长
+    new_confirm: 2           # 新边界连续独立观测次数，达到后确认
+    max_age_s: 2.0           # 边界丢失后的保留时间
+    vis_shrink_mps: 2.5      # m/s，丢线期可见参考长度龄期收缩速率（与自车前行共同缩短，避免过快跌破停车距离）
+    width_min: 2.5           # m，车道宽合理范围
+    width_max: 5.0
+    width_default: 3.5
+    fit_horizon: 65.0        # 有效可见范围内主参考最远采样，m（满足 70 km/h 停车视距并留余量）
+    jump_lane_m: 2.2         # 新观测整体偏移超过该值时保留两个假设而不直接切身份
+    obs_guard: true          # 已确认轨迹的整体偏移保护：单帧异常不直接改写车道几何
+    obs_reject_m: 0.45       # m，近中权重残差超过该值的观测先挂起等待确认
+    obs_confirm_frames: 3    # 连续同向异常偏移达到该帧数后按低权重接受，允许真实道路变化跟入
+    adaptive_fusion: true    # 按残差与观测置信度动态调整融合权重
+    fusion_alpha_min: 0.20   # 自适应融合权重下限
+    geometry_spline: true    # 中心线用三次 B 样条拟合，解析曲率替代差分曲率
+    spline_max_ctrl: 24      # B 样条最大控制点数
+    spline_spacing_m: 6.0    # 控制点平均间隔，m
+    spline_reg: 0.35         # 二阶差分平滑正则强度
+    extrap_speed: 0.0        # 超出可见范围不沿用末端曲率外推速度上限，未知段不计入有效视距
+  env:
+    corridor_half_w: 1.35    # m，风险目标所在纵向通道半宽
+    static_window_s: 1.0
+    static_disp: 1.0
+    static_disp_k: 0.05
+    conf_decay: 0.5          # 未见帧置信度衰减
+    coast_s: 0.6             # 外推保留最长时间
+    coast_moving_s: 2.2      # s，已确认运动目标短时遮挡外推保留上限（与 _objects_plan 对齐，避免约 2 s 遮挡丢失前车后加速追尾）
+    max_lat_acc_unknown: 1.5 # m/s^2，运动未知目标的横向加速度上界
+    unknown_radial_speed: 1.5  # m/s，运动未知目标在预测时间内可取的速度上界
+    free_hold_s: 1.5         # s，路面分割短时缺口期间保留已有空闲证据的时限，过期回到未知
+    memory_free_confirm: 2   # 静态记忆释放需要连续可见空闲帧数
+    inflate_sigma_k: 2.0     # 不确定度膨胀倍数
+  ref_continuity:
+    enabled: true            # 规划参考路径跨周期连续性保护
+    max_lateral_rate_mps: 0.5  # m/s，相邻规划周期允许的参考横向修正速率上限
+    max_gap_s: 0.5           # s，超过该间隔不沿用上一周期参考
+  local:
+    horizon_s: 5.0           # s
+    dt_s: 0.1                # s
+    path_step_m: 1.0         # m
+    a_lat_max: 1.95          # m/s^2（低于验收上限 2.0，保留控制跟踪余量）
+    a_dec: 1.2               # m/s^2，弯前/停车逆向减速规划（更早、更平缓减速）
+    a_acc_max: 1.8           # m/s^2
+    jerk_max: 2.5            # m/s^3
+    kappa_err_max: 0.0018    # 1/m，曲率误差上界（覆盖弧长平滑后的峰值低估，留横向加速度余量）
+    sweep_res_m: 0.5         # 车身扫掠检查间隔
+    ego_margin_lon: 0.25     # m，定位与制动余量增量
+    ego_margin_lat: 0.20     # m
+    ego_blind_front_m: 4.0   # m，自车初始轮廓前向豁免边界（沿自车 x 前，自后轴原点起算）；仍受静态占据否决
+    unknown_stop: true       # 未知空间不作为空闲，路径只能延伸到有证据的空闲区
+    corridor_free_unk_cells_max: 3  # 非严格模式下主参考路径自由走廊每矩形位姿容忍的未知散点格上限（静态占据与出界严格为0）
+    cruise_vis_speed_cap: true  # 基线 lane_keep 不可行时的可见性速度上限救援（仅非严格、非降级双边界车道）
+    cruise_ref_ext_m: 55.0   # m，救援分支测量 free_along 用的末端切向短外延参考长度（不作为行驶路径）
+  offset:
+    max_offset: 1.1          # m，车道内不跨线偏移上限
+    half_widths: [0.35, 0.7] # m，候选偏移档位，超过车道内净宽裕度时由净宽检查拒绝
+    x_start: 6.0             # m，偏移开始
+    x_transition: 15.0       # m，过渡段长度
+    return_after_gap: 8.0    # m，绕过后回正时相对障碍的纵向余量
+  junction:
+    enabled: false           # 无标线路口转弯默认不授权，仅离线/C0 受控许可时使用
+    turn_radius_m: 12.0
+    exit_confirm_m: 15.0
+    prepare_max_s: 8.0       # s，路口请求准备期上限；持续被非终态理由拒绝超过该时长则终态拒绝并清请求，避免车辆在路口前永久停住
+  lane:
+    fit_x_min: 3.0           # m，车道中心拟合的纵向起点
+    fit_x_max: 50.0          # m，车道中心拟合的纵向终点
+    fit_step: 1.0            # m
+    nominal_width: 3.5       # m，只检测到一侧车道线时使用的车道宽度
+    near_range: [5.0, 25.0]  # m，判断车道线在自车哪一侧的取值区间
+    max_c0: 5.0              # 拟合结果门限，超出即判为无效
+    max_c1: 0.6
+    max_c2: 0.05
+    hold_s: 1.0              # s，车道线丢失后沿用上一有效中心线的时间
+    lost_v_max: 6.0          # m/s，车道线丢失后的降级速度上限（避免急减速后又因速度过低拉低弯道速度比）
+  target:
+    corridor_y: 1.6          # m，目标相对车道中心的横向门限
+    static_v_floor: 0.5      # m/s，速度估计低于该值按静止处理
+    static_window_s: 1.0     # s，按世界系位移判定静止的时间窗口
+    static_disp: 1.0         # m，窗口内位移低于该值判为静止
+    static_disp_k: 0.05      # m/m，位移门限随目标纵向距离的增量
+    v_tau: 0.4               # s，速度估计一阶平滑时间常数
+    a_tau: 0.3               # s，加速度估计一阶平滑时间常数
+    reset_s: 1.0             # s，轨迹超过该时长未更新则重置估计
+  curve:
+    a_lat_max: 1.85          # m/s^2，规划限值
+    preview_dist: 80.0       # m
+    a_dec: 1.0               # m/s^2，弯前减速规划（提前平缓减速，减小弯口横向加速度超调）
+  follow:
+    s0: 2.5                  # m，静止间距
+    T: 1.5                   # s，时距
+    kp_gap: 0.40             # 间距误差 -> 速度修正 (1/s)
+    max_gap: 80.0
+    corridor_y: 1.75         # m，判定同车道目标的横向门限
+    confirm_frames: 2
+    lost_frames: 10
+    emg_a_soft: -2.5         # m/s^2，目标减速度估计低于此值需连续两次感知更新确认才触发紧急制动
+    emg_a_strong: -4.0       # m/s^2，单帧低于此值立即触发紧急制动
+    emg_need_imm: 2.8        # m/s^2，所需减速度不低于此值时单帧即可触发紧急制动
+  stop:
+    a_stop: 1.5              # m/s^2，M4 制动律
+    lag_t: 0.5               # s，M4 执行延迟补偿
+    final_gap: 4.0           # m，前保险杠到障碍物
+    detect_range: 90.0
+    static_speed: 0.4        # m/s，低于此判为静止目标
+    trigger_speed: 4.0       # m/s，前车速度低于此值时由 STOP 分支接管低速终段
+    hold_speed: 0.15
+    hold_margin: 0.75        # m，进入停稳保持的剩余距离门限（兼顾停车间距与停稳位移）
+    hold_time: 5.0           # s，保持后等待障碍移除
+    restart_delay: 0.4       # s，障碍移除后起步延迟
+    restart_gap_open: 2.0    # m，前车起步判定间距增量
+  lane_change:
+    prepare_max_s: 3.0       # s，变道准备上限，超时拒绝
+    lc_dist_base: 4.0        # s，换道纵向长度 L = clip(lc_dist_base * v, min, max)
+    lc_dist_min: 20.0        # m
+    lc_dist_max: 75.0        # m
+    safe_front_gap: 10.0     # m，目标车道前车最小间距
+    safe_rear_gap: 8.0       # m，目标车道后车最小间距
+    safe_time_gap: 1.8       # s
+    execute_abort_gap: 2.5   # m
+    execute_abort_ttc: 1.35  # s
+    abort_dist_factor: 1.3
+
+control:
+  veto_on_limited: false     # 受限模式仍执行受限轨迹；失效或过期时由控制节点独立否决
+  use_traj: true             # 优先消费规划发布的带时间轨迹点
+  wheelbase: 3.005           # m
+  # steer 指令 -> 前轮转角（度），按车型转向表标定
+  steer_table:
+    - [0.0, 0.0]
+    - [0.05, 3.385]
+    - [0.10, 6.558]
+    - [0.15, 9.54]
+    - [0.20, 12.355]
+    - [0.30, 17.561]
+    - [0.40, 22.323]
+    - [0.50, 26.762]
+    - [0.60, 30.984]
+    - [0.70, 35.078]
+    - [0.80, 39.128]
+    - [0.90, 43.217]
+    - [1.00, 47.426]
+    - [-1.00, -70.0]
+    - [-0.90, -63.0]
+    - [-0.80, -56.0]
+    - [-0.70, -49.0]
+    - [-0.60, -42.0]
+    - [-0.50, -35.0]
+    - [-0.40, -28.0]
+    - [-0.30, -21.0]
+    - [-0.20, -14.0]
+    - [-0.15, -10.5]
+    - [-0.10, -7.0]
+    - [-0.05, -3.5]
+  max_wheel_deg: 30.0
+  steer_rate_per_tick: 0.12  # 每个 0.05 s 控制周期 steer 指令最大变化
+  lookahead:
+    l0: 4.0
+    kv: 0.55
+    min: 3.5
+    max: 28.0
+  lateral:                   # 横向控制器：pp / ffpp / stanley / lqr / ffpid
+    type: ffpp
+    params:
+      l0: 4.0
+      kv: 0.55
+      tau: 0.15               # s，横向指令一阶低通时间常数
+      perc_a_lat_max: 1.85    # m/s^2，纯 pp 在 v > 10 m/s 时的曲率上限（ffpp 不读取该项）
+      u_deg: 0.20             # ffpp 不足转向补偿系数 deg/(m/s^2)，乘 v^2*kappa
+      u_v0: 6.0               # m/s，低于该速度不加补偿（纯 PP）
+      u_v1: 9.0               # m/s，高于该速度全额补偿
+      cap_k: 0.0              # ffpp 额外软膝曲率帽（0 为关闭）
+  long:
+    kp: 0.5                   # m/s 误差 -> m/s^2
+    ki: 0.35
+    i_clamp: 0.5
+    a_min: -5.0               # m/s^2，加速度指令下限（停障/紧急分支）
+    a_comfort_min: -1.8       # m/s^2，常规跟踪减速度舒适下限（带档滑行实际减速度高于踏板模型预测）
+    a_max: 1.8                # m/s^2，加速度指令上限
+    a_slew: 1.6               # m/s^3，加速度指令变化率上限（兼顾斜坡跟踪与 jerk）
+    a_slew_release: 4.0       # m/s^3，速度 PI 非紧急分支从减速向加速释放时的加速度指令变化率上限（快速撤销减速度）
+    a_slew_curve: 12.0        # m/s^3，弯道限速降速时的变化率上限
+    a_min_curve: -4.5         # m/s^2，弯道限速降速时的减速度下限
+    a_avail: 4.0              # m/s^2，可用制动减速度（停车可行性判定用，低于 a_min 满制动能力）
+    a_stop_slew: 4.0          # m/s^3，停障分支变化率上限
+    a_slew_emg: 12.0          # m/s^3，紧急制动变化率上限
+    throttle_rate_down_emg: 0.20
+    brake_rate_emg: 0.20
+    kp_stop: 0.6              # 1/s，停障分支速度反馈增益
+    vref_tau: 0.35            # s，参考速度一阶平滑时间常数
+    vref_tau_curve: 0.08      # s，弯道限速降速时的参考速度平滑时间常数
+    throttle_max: 0.85
+    throttle_rate: 0.025      # 每 0.05 s 油门指令最大上升量
+    throttle_rate_down: 0.05  # 每 0.05 s 油门指令最大下降量
+    throttle_rate_down_curve: 0.14
+    brake_rate: 0.05          # 每 0.05 s 刹车指令最大变化
+    brake_rate_curve: 0.15
+    deadband: 0.03
+    hold_brake: 0.45
+    hold_brake_emg: 0.8      # 失效/紧急降级保持时的制动指令（高于普通驻车保持）
+    # 车型踏板映射子块，与上方通用速度 PI 参数分离；换车型时只替换本块。
+    pedal_model:
+      type: vehicle_pedal
+      th_hold_slope: 0.0174
+      th_hold_0: 0.229
+      throttle_gain_v: 0.265
+      throttle_gain_0: 5.55
+      brake_gain: 4.0
+      coast_decel: 0.07
+      low_speed_brake_cutoff: 3.5
+
+vehicle:
+  driver: mock              # mock：运动学自行车模型
+  model: s31a               # 车型标识，对应 config/vehicles/ 下的档案
+  # 第一期 mock 车辆：运动学自行车模型 + 踏板模型反解加速度
+  x0: 0.0
+  y0: 0.0
+  heading0_deg: 90.0         # 世界系 X 向东、Y 向北，90 度为朝北
+  v0: 0.0
+  a_lag_tau: 0.15            # s，加速度响应一阶滞后
+  steer_lag_tau: 0.10        # s，前轮转角响应一阶滞后
+
+# ROS 2 全话题 MCAP 录制，由上位机 /api/ros/record 控制，落盘进程为 autopilot_viz。
+ros_record:
+  out_dir: logs/rosbag       # 相对路径按工程根目录解析，父目录自动创建
+  compression: none          # none / zstd；图像已为 JPEG，                 # 上位机页面与 /api/*（节点启停、模式/意图控制、图像、曲线）
+  foxglove: true             # Foxglove WebSocket 推流（按 foxglove.websocket.v1 自实现，不依赖 foxglove 包）
+  jpeg_quality: 80
